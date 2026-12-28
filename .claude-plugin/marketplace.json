@@ -1,0 +1,5 @@
+{
+  "name": "penguin-pal",
+  "owner": { "name": "manuymargo-jpg" },
+  "plugins": [{ "name": "penguin-pal", "source": "./" }]
+}
