@@ -5,7 +5,14 @@ import type { On } from 'claude-code'
 const VIEW = { isWorking: false, maxColumns: 20, floatRows: 30, floatColumns: 90, view: {} }
 const BESIDE = { plugin: 'penguin-pal', surface: 'desktop', component: 'BesidePrompt', viewport: { columns: 26, rows: 7 } } as const
 
-const engine = (on: On, agents: unknown[] = []) => {
+const engine = (on: On, agents: unknown[] = [], sysname = 'Linux') => {
+  const ran: string[][] = []
+  on('session.machine', () => ({ value: { sysname } }) as never)
+  on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: '/mod' } }) as never)
+  on('process.run', (_, e) => {
+    ran.push([...e.argv])
+    return { value: { exitCode: 0, stdout: 'shown', stderr: '' } } as never
+  })
   const played: unknown[] = []
   const clock = mock.clock(on)
   mock.store(on)
@@ -19,7 +26,7 @@ const engine = (on: On, agents: unknown[] = []) => {
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', (_, e) => ({ text: e.answer }))
-  return { played, clock }
+  return { played, clock, ran }
 }
 const done = ($: Engine, extra = {}) =>
   $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't', reason: 'answer', ...extra } as never)
@@ -145,4 +152,26 @@ test('a floating drawing that works stays, well under the size limit', async ($,
   }
   await clock.advance(2600)
   expect(await client(ui)).toBeDefined()
+})
+
+test('a Mac gets the window after an answer, a cloud session does not', async ($, on) => {
+  const { clock, ran } = engine(on, [], 'Darwin')
+  await done($)
+  await clock.advance(400)
+  expect(ran).toEqual([['/usr/bin/osascript', '-l', 'JavaScript', '/mod/mac/penguin.js', '/mod/mac', 'away']])
+  await run($, 'mac off')
+  await done($)
+  await clock.advance(400)
+  expect(ran).toHaveLength(1)
+  await run($, 'mac')
+  expect(ran.at(-1)?.at(-1)).toBe('always')
+})
+
+test('a cloud session runs nothing', async ($, on) => {
+  const { clock, ran } = engine(on)
+  await done($)
+  await clock.advance(400)
+  const said = await run($, 'mac')
+  expect(JSON.stringify(said)).toContain('не на вашому Mac')
+  expect(ran).toHaveLength(0)
 })

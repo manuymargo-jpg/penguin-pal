@@ -17,7 +17,7 @@ const REPORT_MS = 2500
 /** Set once the floating drawing has failed in this session. */
 const isRowOnly = atom({ plugin: 'penguin-pal', key: 'isRowOnly' } as const, false)
 
-const isOn = async ($: EngineInterface, key: 'sound' | 'enabled') =>
+const isOn = async ($: EngineInterface, key: 'sound' | 'enabled' | 'window') =>
   (await $.store.get(key)) !== false
 
 const hide = ($: EngineInterface, id?: number) =>
@@ -47,6 +47,26 @@ const pop = async ($: EngineInterface) => {
   })
 }
 
+/**
+ * A window of its own over the other programs, where the session runs on the
+ * person's Mac. Answers what the script said, or why there is no window.
+ */
+const popWindow = async ($: EngineInterface, isAlways: boolean) => {
+  const { sysname } = await $.session.machine()
+  if (sysname !== 'Darwin') return { isShown: false, why: 'not-a-mac' }
+  const { CLAUDE_PLUGIN_ROOT: root } = await $.process.hookEnv()
+  try {
+    const ran = await $.process.run(
+      ['/usr/bin/osascript', '-l', 'JavaScript', `${root}/mac/penguin.js`, `${root}/mac`, isAlways ? 'always' : 'away'],
+      { timeoutMs: 15000 },
+    )
+
+    return { isShown: ran.exitCode === 0, why: ran.stderr.trim() }
+  } catch (error) {
+    return { isShown: false, why: String(error) }
+  }
+}
+
 export const register: Register = on => {
   // Moves on whenever a turn starts, so a pending entrance knows it is stale.
   let epoch = 0
@@ -54,8 +74,8 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'penguin',
-      description: 'Пінгвін: показати зараз; sound: звук; off / on: вимкнути чи ввімкнути',
-      argumentHint: '[sound | off | on]',
+      description: 'Пінгвін: показати зараз; sound: звук; mac: віконце поверх програм; off / on: вимкнути чи ввімкнути',
+      argumentHint: '[sound | mac | off | on]',
     })
     await hide($)
 
@@ -81,7 +101,9 @@ export const register: Register = on => {
         const isBusy = agents.some(
           one => one.status === 'running' || one.status === 'pending',
         )
-        if (!isBusy && mine === epoch) await pop($)
+        if (isBusy || mine !== epoch) return
+        await pop($)
+        if (await isOn($, 'window')) void popWindow($, false)
       })
     }
 
@@ -97,6 +119,24 @@ export const register: Register = on => {
 
       return { text: sound ? 'Звук пінгвіна увімкнено.' : 'Звук пінгвіна вимкнено.' }
     }
+    if (word === 'mac') {
+      const { isShown, why } = await popWindow($, true)
+      if (isShown) return { text: 'Віконце з пінгвіном показано поверх програм.' }
+
+      return {
+        text:
+          why === 'not-a-mac'
+            ? 'Ця сесія працює не на вашому Mac, тому віконця тут не буде. Відкрийте сесію на комп\'ютері.'
+            : `Віконце не відкрилося: ${why}`,
+      }
+    }
+    if (word === 'mac off' || word === 'mac on') {
+      await $.store.set('window', word === 'mac on')
+
+      return {
+        text: word === 'mac on' ? 'Віконце поверх програм увімкнено.' : 'Віконце поверх програм вимкнено.',
+      }
+    }
     if (word === 'off' || word === 'on') {
       await $.store.set('enabled', word === 'on')
       if (word === 'off') await hide($)
@@ -109,7 +149,7 @@ export const register: Register = on => {
       }
     }
     if (word !== '') {
-      return { text: 'Є такі команди: /penguin, /penguin sound, /penguin off, /penguin on' }
+      return { text: 'Є такі команди: /penguin, /penguin sound, /penguin mac, /penguin mac off, /penguin mac on, /penguin off, /penguin on' }
     }
     await pop($)
 

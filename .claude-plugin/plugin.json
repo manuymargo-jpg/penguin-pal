@@ -1,1 +1,1 @@
-{ "name": "penguin-pal", "version": "0.1.1", "description": "Плюшевий пінгвін вискакує в кутку, коли Claude закінчив відповідь", "types": "./types/index.d.ts" }
+{ "name": "penguin-pal", "version": "0.2.0", "description": "Плюшевий пінгвін вискакує в кутку, коли Claude закінчив відповідь", "types": "./types/index.d.ts" }
