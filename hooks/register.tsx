@@ -9,6 +9,13 @@ const show = atom({ plugin: 'penguin-pal', key: 'show' } as const, null)
 // whose own clock was held back, say in a hidden window.
 const CLEAR_AFTER_MS = 6500
 const SETTLE_MS = 350
+const STAY_MS = 5000
+// The floating penguin reports in about a second after it starts. With no word
+// by then its drawing failed, and the row above the message box takes over.
+const REPORT_MS = 2500
+
+/** Set once the floating drawing has failed in this session. */
+const isRowOnly = atom({ plugin: 'penguin-pal', key: 'isRowOnly' } as const, false)
 
 const isOn = async ($: EngineInterface, key: 'sound' | 'enabled') =>
   (await $.store.get(key)) !== false
@@ -24,6 +31,20 @@ const pop = async ($: EngineInterface) => {
     $.audio.play({ asset: 'sounds/pop.wav' }).catch(() => undefined)
   }
   $.clock.after(CLEAR_AFTER_MS, () => void hide($, id))
+  $.clock.after(STAY_MS, () =>
+    void update($, show, now => (now?.id === id ? { ...now, isRowOver: true } : now)),
+  )
+  const surfaces = await $.session.surfaces()
+  if (!surfaces.includes('desktop') || (await read($, isRowOnly))) return
+  $.clock.after(REPORT_MS, async () => {
+    const now = await read($, show)
+    if (now?.id !== id || now.isFloating) return
+    await update($, isRowOnly, () => true)
+    // Its five seconds start again, now that it can be seen.
+    const again = id + 1
+    await update($, show, () => ({ id: again }))
+    $.clock.after(STAY_MS, () => void hide($, again))
+  })
 }
 
 export const register: Register = on => {
@@ -96,8 +117,11 @@ export const register: Register = on => {
   })
 
   on('ui.message', async ($, e, next) => {
-    const id = (e.data as { gone?: unknown } | null)?.gone
-    if (typeof id === 'number') await hide($, id)
+    const { gone, up } = (e.data ?? {}) as { gone?: unknown; up?: unknown }
+    if (typeof gone === 'number') await hide($, gone)
+    if (typeof up === 'number') {
+      await update($, show, now => (now?.id === up ? { ...now, isFloating: true } : now))
+    }
 
     return next(e)
   })
@@ -106,6 +130,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'BesidePrompt' }, async ($, e, next) => {
     const now = await read($, show)
     if (now === null || e.props.isWorking || e.surface !== 'desktop') return next(e)
+    if (await read($, isRowOnly)) return next(e)
     const { Box, Client } = $.ui.resolve(e)
 
     return (
@@ -123,11 +148,24 @@ export const register: Register = on => {
     )
   })
 
-  // Phones and VS Code have no floating corner: a row above the message box.
+  // Phones and VS Code have no floating corner, and a desktop's may fail: a row
+  // above the message box.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const now = await read($, show)
-    if (now === null || e.props.isWorking || e.props.hasSurvey) return next(e)
-    if (e.surface !== 'mobile' && e.surface !== 'vscode') return next(e)
+    if (now === null || now.isRowOver || e.props.isWorking || e.props.hasSurvey) return next(e)
+    if (e.surface === 'terminal') return next(e)
+    if (e.surface === 'desktop') {
+      if (!(await read($, isRowOnly))) return next(e)
+      const { Box, Button, Svg } = $.ui.resolve(e)
+
+      return (
+        <Box justifyContent="flex-end">
+          <Button key="hide" plain label="Сховати пінгвіна" onPress={() => hide($, now.id)}>
+            <Svg source={PENGUIN_SVG} alt="Пінгвін махає крилом: Готово!" width={200} height={112} />
+          </Button>
+        </Box>
+      )
+    }
     const { Box, Button, Svg } = $.ui.resolve(e)
 
     return (

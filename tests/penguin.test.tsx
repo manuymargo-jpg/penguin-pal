@@ -10,6 +10,7 @@ const engine = (on: On, agents: unknown[] = []) => {
   const clock = mock.clock(on)
   mock.store(on)
   on('command.register', () => ({ value: { command: 'penguin' } }) as never)
+  on('session.surfaces', () => ({ value: ['desktop'] }) as never)
   on('agent.list', () => ({ value: agents }) as never)
   on('audio.play', (_, e) => {
     played.push(e)
@@ -106,4 +107,42 @@ test('phones and VS Code get a row with a button', async ($, on) => {
     expect(await ui.find({ type: 'Svg' })).toBeUndefined()
     await ui.unmount()
   }
+})
+
+test('a floating drawing that fails gives way to the row', async ($, on) => {
+  const { clock } = engine(on)
+  const cell = await mount($)
+  const row: any = await $.ui.mount({
+    plugin: 'penguin-pal', surface: 'desktop', component: 'AbovePrompt',
+    props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 20, bodyColumns: 40, scroll: { offset: 0, bodyRows: 20 }, view: {} },
+  } as never)
+  await run($, '')
+  expect(await client(cell)).toBeDefined()
+  expect(await row.find({ type: 'Svg' })).toBeUndefined()
+  // Its own clock never runs, so it never reports.
+  await clock.advance(2600)
+  expect(await client(cell)).toBeUndefined()
+  expect(await row.find({ type: 'Svg' })).toBeDefined()
+  await clock.advance(4800)
+  expect(await row.find({ type: 'Svg' })).toBeDefined()
+  await clock.advance(300)
+  expect(await row.find({ type: 'Svg' })).toBeUndefined()
+  // From here on the row comes at once, and a press hides it.
+  await run($, '')
+  expect(await row.find({ type: 'Svg' })).toBeDefined()
+  await row.press({ key: 'hide' })
+  expect(await row.find({ type: 'Svg' })).toBeUndefined()
+})
+
+test('a floating drawing that works stays, well under the size limit', async ($, on) => {
+  const { clock } = engine(on)
+  const ui = await mount($)
+  await run($, '')
+  const key = (await client(ui)).key
+  for (let i = 0; i < 40; i++) {
+    await ui.advance(33)
+    expect(JSON.stringify(await ui.drawn({ in: key })).length < 55_000).toBe(true)
+  }
+  await clock.advance(2600)
+  expect(await client(ui)).toBeDefined()
 })

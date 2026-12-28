@@ -15,7 +15,7 @@ const BUBBLE_MS = 330
 type State = { t: number; leftAt: number | null }
 type Elements = ClientSurface<State>['elements']
 
-const round = (n: number) => Math.round(n * 1000) / 1000
+const round = (n: number) => Math.round(n * 100) / 100
 
 /** A damped spring: from hidden below the floor, past its place, and back. */
 const enter = (t: number) => {
@@ -94,6 +94,7 @@ const Penguin: ClientModule<{ id: number }, State> = (props, surface) => {
     let leftAt: number | null = null
     let drawn = ''
     let isGone = false
+    let isUp = false
     const leave = () => {
       leftAt ??= t
     }
@@ -105,6 +106,11 @@ const Penguin: ClientModule<{ id: number }, State> = (props, surface) => {
       if (isGone) return
       t += TICK_MS
       if (t >= STAY_MS) leave()
+      // The heaviest frames are behind: tell the hooks module it drew.
+      if (!isUp && t >= 900) {
+        isUp = true
+        surface.post({ up: props.id })
+      }
       if (leftAt !== null && (surface.isMotionReduced || t - leftAt >= LEAVE_MS)) {
         isGone = true
         surface.post({ gone: props.id })
